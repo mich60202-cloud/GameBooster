@@ -1,0 +1,311 @@
+using System.Diagnostics;
+using System.Security.Principal;
+using System.Text;
+using GameBooster.Core;
+using GameBooster.Core.Config;
+using GameBooster.Core.Memory;
+using GameBooster.Core.Processes;
+using GameBooster.Core.Restore;
+using GameBooster.Core.Termination;
+
+namespace GameBooster.App;
+
+internal enum State { Idle, Countdown, Running, Active }
+
+internal sealed class TrayApp : ApplicationContext
+{
+    private readonly Mutex _mutex;
+    private readonly ConfigStore _store = new();
+    private readonly Logger _log = new(Path.Combine(ConfigStore.AppDataDirectory, "log.txt"));
+    private readonly WindowsProcessSource _source = new();
+    private readonly GameModeController _gm;
+    private readonly NotifyIcon _tray;
+    private readonly HotkeyWindow _hotkey = new();
+    private readonly System.Windows.Forms.Timer _timer = new() { Interval = 1000 };
+    private readonly ToolStripMenuItem _enterItem, _exitItem, _adminItem;
+
+    private AppConfig _config;
+    private State _state = State.Idle;
+    private GameModePlan? _plan;
+    private CancellationTokenSource? _cts;
+    private int _remaining;
+    private int _generation; // bumps on every countdown start/cancel to drop stale plans
+    private SettingsForm? _settings;
+
+    public TrayApp(Mutex mutex)
+    {
+        _mutex = mutex;
+        _config = LoadConfig();
+        _gm = new GameModeController(() => _config, _source, new WindowsProcessController(),
+            new RestoreJournal(Path.Combine(ConfigStore.AppDataDirectory, "restore.json")),
+            new ShellLauncher(), Environment.ProcessId);
+
+        _enterItem = new ToolStripMenuItem("進入遊戲模式", null, (_, _) => OnHotkey());
+        _exitItem = new ToolStripMenuItem("結束遊戲模式", null, (_, _) => _ = ExitGameModeAsync());
+        _adminItem = new ToolStripMenuItem("以系統管理員身分重新啟動", null, (_, _) => RestartAsAdmin()) { Visible = !IsElevated() };
+        var menu = new ContextMenuStrip();
+        menu.Items.AddRange(new ToolStripItem[]
+        {
+            _enterItem, _exitItem, new ToolStripSeparator(),
+            new ToolStripMenuItem("設定...", null, (_, _) => ShowSettings()),
+            new ToolStripMenuItem("開啟記錄檔", null, (_, _) => OpenFile(_log.FilePath)),
+            _adminItem, new ToolStripSeparator(),
+            new ToolStripMenuItem("離開", null, (_, _) => ExitThread()),
+        });
+
+        _tray = new NotifyIcon { ContextMenuStrip = menu, Visible = true };
+        _tray.DoubleClick += (_, _) => ShowSettings();
+        _hotkey.Pressed += (_, _) => OnHotkey();
+        _timer.Tick += (_, _) => OnTick();
+
+        if (_gm.HasPendingRestore) _state = State.Active; // previous session never ended
+        RegisterHotkey();
+        UpdateUi();
+
+        if (_config.GameExes.Count == 0)
+            Balloon("尚未設定遊戲", "請在「設定」中加入遊戲的執行檔，避免遊戲本身被關閉。", ToolTipIcon.Warning);
+        else if (_state == State.Active)
+            Balloon("上次的遊戲模式尚未結束", $"按 {_config.Hotkey} 可結束並重新開啟先前關閉的程式。");
+    }
+
+    private AppConfig LoadConfig()
+    {
+        try
+        {
+            return _store.Load();
+        }
+        catch (Exception ex)
+        {
+            _log.Info($"設定檔讀取失敗，改用預設值：{ex.Message}");
+            MessageBox.Show($"設定檔格式錯誤，暫時使用預設值：\n{_store.FilePath}\n\n{ex.Message}", "GameBooster",
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return new AppConfig();
+        }
+    }
+
+    private void RegisterHotkey()
+    {
+        if (!Hotkey.TryParse(_config.Hotkey, out var hk))
+            Balloon("快捷鍵格式錯誤", $"無法解析「{_config.Hotkey}」，請到設定修改。", ToolTipIcon.Error);
+        else if (!_hotkey.Register(hk))
+            Balloon("快捷鍵註冊失敗", $"「{_config.Hotkey}」可能已被其他程式占用，請到設定更換。", ToolTipIcon.Error);
+    }
+
+    // ---- state machine ----
+
+    private void OnHotkey()
+    {
+        switch (_state)
+        {
+            case State.Idle: _ = StartCountdownAsync(); break;
+            case State.Countdown: CancelCountdown(); break;
+            case State.Running: _cts?.Cancel(); break; // stops before force-kill phase
+            case State.Active: _ = ExitGameModeAsync(); break;
+        }
+    }
+
+    private async Task StartCountdownAsync()
+    {
+        _state = State.Countdown;
+        var generation = ++_generation;
+        UpdateUi();
+        try
+        {
+            _plan = await Task.Run(_gm.Plan);
+        }
+        catch (Exception ex)
+        {
+            _log.Info($"列舉程式失敗：{ex}");
+            Balloon("發生錯誤", ex.Message, ToolTipIcon.Error);
+            _state = State.Idle;
+            UpdateUi();
+            return;
+        }
+        if (_state != State.Countdown || generation != _generation) return; // cancelled while planning
+
+        _cts = new CancellationTokenSource();
+        _remaining = Math.Max(0, _config.CountdownSeconds);
+        var gameNote = _plan.GameRunning ? "" : "（遊戲尚未啟動）";
+        Balloon($"{_remaining} 秒後進入遊戲模式{gameNote}",
+            $"將關閉 {_plan.Targets.Count} 個程式，約釋放 {Format.Bytes(_plan.TargetBytes)}。\n再按 {_config.Hotkey} 取消。");
+        if (_remaining == 0) _ = EnterAsync();
+        else _timer.Start();
+    }
+
+    private void OnTick()
+    {
+        if (--_remaining > 0)
+        {
+            _tray.Text = $"GameBooster — {_remaining} 秒後關閉程式（{_config.Hotkey} 取消）";
+            return;
+        }
+        _timer.Stop();
+        _ = EnterAsync();
+    }
+
+    private void CancelCountdown()
+    {
+        _timer.Stop();
+        _generation++;
+        _cts?.Cancel();
+        _cts?.Dispose();
+        _cts = null;
+        _plan = null;
+        _state = State.Idle;
+        UpdateUi();
+        Balloon("已取消", "沒有關閉任何程式。");
+    }
+
+    private async Task EnterAsync()
+    {
+        if (_plan is null || _cts is null) return;
+        _state = State.Running;
+        UpdateUi();
+        var (availBefore, _) = MemoryStatus.GetPhysical();
+        try
+        {
+            var result = await Task.Run(() => _gm.EnterAsync(_plan, _cts.Token));
+            LogResult(result);
+            if (result.Termination.WasCancelled)
+            {
+                _state = _gm.HasPendingRestore ? State.Active : State.Idle;
+                Balloon("已中止", $"已關閉 {result.Termination.Closed.Count()} 個程式，其餘未處理。");
+                return;
+            }
+
+            _state = State.Active;
+            var (availAfter, total) = MemoryStatus.GetPhysical();
+            var sb = new StringBuilder($"已關閉 {result.Termination.Closed.Count()} 個程式");
+            if (total > 0) sb.Append($"，可用記憶體 {Format.Bytes(availBefore)} → {Format.Bytes(availAfter)}");
+            if (result.Termination.Failed.Any()) sb.Append($"\n{result.Termination.Failed.Count()} 個無法關閉（詳見記錄檔）");
+            if (result.Trim?.StandbyMessage is { } msg && _config.PurgeStandbyList) sb.Append($"\n{msg}");
+            Balloon($"遊戲模式已啟用 — 再按 {_config.Hotkey} 結束", sb.ToString());
+        }
+        catch (Exception ex)
+        {
+            _log.Info($"進入遊戲模式失敗：{ex}");
+            Balloon("發生錯誤", ex.Message, ToolTipIcon.Error);
+            _state = _gm.HasPendingRestore ? State.Active : State.Idle;
+        }
+        finally
+        {
+            _cts?.Dispose();
+            _cts = null;
+            _plan = null;
+            UpdateUi();
+        }
+    }
+
+    private async Task ExitGameModeAsync()
+    {
+        if (_state is State.Countdown or State.Running) return;
+        var results = await Task.Run(_gm.Exit);
+        _state = State.Idle;
+        UpdateUi();
+        foreach (var r in results.Where(r => !r.Success))
+            _log.Info($"重新開啟失敗：{r.Entry.ExePath} — {r.Error}");
+        var ok = results.Count(r => r.Success);
+        Balloon("已結束遊戲模式", results.Count == 0 ? "沒有需要重新開啟的程式。" : $"已重新開啟 {ok}/{results.Count} 個程式。");
+    }
+
+    private void LogResult(GameModeResult result)
+    {
+        var sb = new StringBuilder("進入遊戲模式：");
+        foreach (var r in result.Termination.Results)
+            sb.Append($"\n  {r.Outcome,-16} {r.Process.Name} (PID {r.Process.Pid}, {Format.Bytes(r.Process.WorkingSetBytes)}){(r.Error is null ? "" : " — " + r.Error)}");
+        if (result.Trim is { } t)
+            sb.Append($"\n  壓縮 {t.TrimmedProcesses} 個程式的記憶體；清除待命記憶體：{(t.StandbyPurged ? "成功" : t.StandbyMessage ?? "未啟用")}");
+        _log.Info(sb.ToString());
+    }
+
+    // ---- UI helpers ----
+
+    private void UpdateUi()
+    {
+        _tray.Icon = _state switch
+        {
+            State.Active => TrayIcons.Active,
+            State.Countdown or State.Running => TrayIcons.Countdown,
+            _ => TrayIcons.Idle,
+        };
+        _tray.Text = _state switch
+        {
+            State.Active => $"GameBooster — 遊戲模式中（{_config.Hotkey} 結束）",
+            State.Countdown => "GameBooster — 準備中…",
+            State.Running => "GameBooster — 正在關閉程式…",
+            _ => $"GameBooster — 待命（{_config.Hotkey} 進入遊戲模式）",
+        };
+        _enterItem.Enabled = _state == State.Idle;
+        _exitItem.Enabled = _state == State.Active;
+    }
+
+    private void Balloon(string title, string text, ToolTipIcon icon = ToolTipIcon.Info) =>
+        _tray.ShowBalloonTip(4000, title, text, icon);
+
+    private void ShowSettings()
+    {
+        if (_settings is { IsDisposed: false })
+        {
+            _settings.Activate();
+            return;
+        }
+        _settings = new SettingsForm(_config, PreviewPlan);
+        _settings.Saved += (_, cfg) =>
+        {
+            _store.Save(cfg);
+            _config = cfg;
+            RegisterHotkey();
+            UpdateUi();
+        };
+        _settings.Show();
+    }
+
+    private GameModePlan PreviewPlan(AppConfig cfg) =>
+        new(new Core.Policy.KillPolicy(cfg, Environment.ProcessId).Classify(_source.Snapshot()));
+
+    private static void OpenFile(string path)
+    {
+        if (!File.Exists(path)) File.WriteAllText(path, "");
+        Process.Start(new ProcessStartInfo(path) { UseShellExecute = true })?.Dispose();
+    }
+
+    private static bool IsElevated()
+    {
+        using var id = WindowsIdentity.GetCurrent();
+        return new WindowsPrincipal(id).IsInRole(WindowsBuiltInRole.Administrator);
+    }
+
+    private void RestartAsAdmin()
+    {
+        try
+        {
+            _mutex.ReleaseMutex();
+            Process.Start(new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = true, Verb = "runas" })?.Dispose();
+            ExitThread();
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            _mutex.WaitOne(0); // user declined UAC; keep running
+        }
+    }
+
+    protected override void ExitThreadCore()
+    {
+        _timer.Stop();
+        _cts?.Cancel();
+        _tray.Visible = false;
+        base.ExitThreadCore();
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _hotkey.Dispose();
+            _timer.Dispose();
+            _tray.Dispose();
+            _settings?.Dispose();
+        }
+        base.Dispose(disposing);
+    }
+}
