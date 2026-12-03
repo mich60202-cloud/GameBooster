@@ -27,7 +27,7 @@ internal sealed class TrayApp : ApplicationContext
     private readonly NotifyIcon _tray;
     private readonly HotkeyWindow _hotkey = new();
     private readonly System.Windows.Forms.Timer _timer = new() { Interval = 1000 };
-    private readonly ToolStripMenuItem _enterItem, _exitItem, _adminItem;
+    private readonly ToolStripMenuItem _enterItem, _exitItem, _adminItem, _autostartItem;
 
     private AppConfig _config;
     private State _state = State.Idle;
@@ -52,13 +52,17 @@ internal sealed class TrayApp : ApplicationContext
         _enterItem = new ToolStripMenuItem("進入遊戲模式", null, (_, _) => OnHotkey());
         _exitItem = new ToolStripMenuItem("結束遊戲模式", null, (_, _) => _ = ExitGameModeAsync());
         _adminItem = new ToolStripMenuItem("以系統管理員身分重新啟動", null, (_, _) => RestartAsAdmin()) { Visible = !IsElevated() };
+        _autostartItem = new ToolStripMenuItem("開機時以系統管理員自動啟動", null, (_, _) => ToggleAutostart())
+        {
+            Checked = StartupTask.IsEnabledForThisExe(),
+        };
         var menu = new ContextMenuStrip();
         menu.Items.AddRange(new ToolStripItem[]
         {
             _enterItem, _exitItem, new ToolStripSeparator(),
             new ToolStripMenuItem("設定...", null, (_, _) => ShowSettings()),
             new ToolStripMenuItem("開啟記錄檔", null, (_, _) => OpenFile(_log.FilePath)),
-            _adminItem, new ToolStripSeparator(),
+            _autostartItem, _adminItem, new ToolStripSeparator(),
             new ToolStripMenuItem("離開", null, (_, _) => ExitThread()),
         });
 
@@ -324,8 +328,49 @@ internal sealed class TrayApp : ApplicationContext
         return new WindowsPrincipal(id).IsInRole(WindowsBuiltInRole.Administrator);
     }
 
+    private void ToggleAutostart()
+    {
+        if (_autostartItem.Checked)
+        {
+            if (StartupTask.Disable())
+            {
+                _autostartItem.Checked = false;
+                Balloon("已取消開機自動啟動", "下次開機不會自動執行 GameBooster。");
+            }
+            return;
+        }
+
+        if (!StartupTask.Enable())
+        {
+            Balloon("設定失敗", "需要在 UAC 視窗按「是」才能設定。", ToolTipIcon.Warning);
+            return;
+        }
+        _autostartItem.Checked = true;
+        _log.Info("已建立開機以系統管理員自動啟動的工作排程");
+        if (IsElevated())
+        {
+            Balloon("已設定開機自動啟動", "之後開機會自動以系統管理員身分執行。\n若「啟動」資料夾裡有 GameBooster 捷徑，可以刪掉。");
+            return;
+        }
+        var answer = MessageBox.Show("已設定完成。要現在就以系統管理員身分重新啟動 GameBooster 嗎？\n\n" +
+            "若「啟動」資料夾（Win+R 輸入 shell:startup）裡有 GameBooster 捷徑，可以刪掉。",
+            "GameBooster", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+        if (answer == DialogResult.Yes) RestartAsAdmin();
+    }
+
     private void RestartAsAdmin()
     {
+        // Prefer the scheduled task: elevated without a UAC prompt.
+        if (StartupTask.IsEnabledForThisExe())
+        {
+            _mutex.ReleaseMutex(); // the new instance waits up to 5 s for it
+            if (StartupTask.RunNow())
+            {
+                ExitThread();
+                return;
+            }
+            _mutex.WaitOne(0); // task failed: keep running and fall back to UAC
+        }
         try
         {
             _mutex.ReleaseMutex();

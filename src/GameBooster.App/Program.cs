@@ -6,6 +6,23 @@ internal static class Program
     private static void Main()
     {
         using var mutex = new Mutex(false, @"Local\GameBooster.SingleInstance");
+
+        // Hand off to the "run as administrator at logon" task so we get admin rights without a UAC prompt.
+        if (!StartupTask.IsElevated() && StartupTask.IsEnabledForThisExe())
+        {
+            bool free;
+            try
+            {
+                free = mutex.WaitOne(0);
+            }
+            catch (AbandonedMutexException)
+            {
+                free = true;
+            }
+            if (!free) return; // an instance is already running (likely the elevated one)
+            mutex.ReleaseMutex();
+            if (StartupTask.RunNow()) return;
+        }
         bool owned;
         try
         {
