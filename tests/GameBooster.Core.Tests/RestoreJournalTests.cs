@@ -38,6 +38,44 @@ public class RestoreJournalTests : IDisposable
     }
 
     [Fact]
+    public void Record_SkipsHelperComponents_AndRemembersWindowState()
+    {
+        var j = new RestoreJournal(_path);
+        j.Record(new[]
+        {
+            P(20, "msedgewebview2.exe", parent: 600, path: @"C:\Edge\msedgewebview2.exe"),
+            P(21, "OneDrive.exe", parent: 700, window: false, path: @"C:\OD\OneDrive.exe"),
+            P(22, "notepad.exe", parent: 700, path: @"C:\Win
+otepad.exe"),
+        });
+
+        Assert.DoesNotContain(j.Entries, e => e.Name == "msedgewebview2.exe");
+        Assert.False(j.Entries.Single(e => e.Name == "OneDrive.exe").HadWindow);
+        Assert.True(j.Entries.Single(e => e.Name == "notepad.exe").HadWindow);
+    }
+
+    [Fact]
+    public void RelaunchAll_OnlySelected_ButClearsEverything()
+    {
+        var j = new RestoreJournal(_path);
+        j.Record(new[] { P(1, "a.exe", parent: 700), P(2, "b.exe", parent: 700) });
+        var launcher = new RecordingLauncher();
+
+        j.RelaunchAll(launcher, j.Entries.Where(e => e.Name == "b.exe"));
+
+        Assert.Equal(new[] { "b.exe" }, launcher.Launched.Select(e => e.Name));
+        Assert.Empty(j.Entries);
+    }
+
+    [Fact]
+    public void OldJournalFormat_WithoutHadWindow_Loads()
+    {
+        File.WriteAllText(_path, "[{\"ExePath\":\"C:\\\\a.exe\",\"Arguments\":\"\",\"Name\":\"a.exe\"}]");
+        var e = Assert.Single(new RestoreJournal(_path).Entries);
+        Assert.True(e.HadWindow);
+    }
+
+    [Fact]
     public void Journal_PersistsAcrossInstances()
     {
         new RestoreJournal(_path).Record(new[] { P(10, "a.exe") });

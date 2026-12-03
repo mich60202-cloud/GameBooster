@@ -4,7 +4,8 @@ using GameBooster.Core.Processes;
 
 namespace GameBooster.Core.Restore;
 
-public sealed record RestoreEntry(string ExePath, string Arguments, string Name);
+/// <param name="HadWindow">The app had a visible window when closed (pre-selected for relaunch).</param>
+public sealed record RestoreEntry(string ExePath, string Arguments, string Name, bool HadWindow = true);
 
 public sealed record RelaunchResult(RestoreEntry Entry, bool Success, string? Error);
 
@@ -38,6 +39,15 @@ public sealed class RestoreJournal
     private readonly string _filePath;
     private readonly List<RestoreEntry> _entries;
 
+    /// <summary>Helper components that open stray windows when launched on their own.</summary>
+    internal static readonly HashSet<string> NeverRelaunch = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "msedgewebview2", "WebViewHost", "crashpad_handler", "QtWebEngineProcess", "CefSharp.BrowserSubprocess",
+        "CefSharp.BrowserSubprocess.Core", "conhost", "WerFault", "UnityCrashHandler64", "UnityCrashHandler32",
+        "CrashReporter", "Widgets", "WidgetService", "GameBar", "GameBarFTServer", "GameBarPresenceWriter",
+        "PhoneExperienceHost", "CrossDeviceResume", "backgroundTaskHost",
+    };
+
     public RestoreJournal(string filePath)
     {
         _filePath = filePath;
@@ -52,17 +62,21 @@ public sealed class RestoreJournal
         foreach (var p in closed.OrderBy(p => p.StartTimeUtcTicks))
         {
             if (string.IsNullOrEmpty(p.ExePath) || (p.ParentPid != p.Pid && closedPids.Contains(p.ParentPid))) continue;
+            if (NeverRelaunch.Contains(Policy.KillPolicy.NormalizeName(p.Name))) continue;
             if (_entries.Any(e => string.Equals(e.ExePath, p.ExePath, StringComparison.OrdinalIgnoreCase))) continue;
-            _entries.Add(new RestoreEntry(p.ExePath, ExtractArguments(p.CommandLine), p.Name));
+            _entries.Add(new RestoreEntry(p.ExePath, ExtractArguments(p.CommandLine), p.Name, p.HasMainWindow));
         }
         Save();
     }
 
-    /// <summary>Relaunches all entries, then clears the journal (failures are reported, not retried).</summary>
-    public IReadOnlyList<RelaunchResult> RelaunchAll(IAppLauncher launcher)
+    /// <summary>
+    /// Relaunches the selected entries (all when null), then clears the whole journal.
+    /// Failures are reported, not retried.
+    /// </summary>
+    public IReadOnlyList<RelaunchResult> RelaunchAll(IAppLauncher launcher, IEnumerable<RestoreEntry>? selected = null)
     {
         var results = new List<RelaunchResult>();
-        foreach (var e in _entries)
+        foreach (var e in (selected ?? _entries).ToList())
         {
             try
             {

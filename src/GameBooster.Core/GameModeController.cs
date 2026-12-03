@@ -88,11 +88,15 @@ public sealed class GameModeController
     }
 
     /// <summary>Leaves game mode; relaunches closed apps if enabled, otherwise forgets them.</summary>
-    public ExitResult Exit()
+    /// <summary>Apps closed by game mode that can be relaunched on exit.</summary>
+    public IReadOnlyList<RestoreEntry> PendingRelaunch => _journal.Entries.ToList();
+
+    /// <param name="selected">Apps the user chose to relaunch; null relaunches all.</param>
+    public ExitResult Exit(IReadOnlyCollection<RestoreEntry>? selected = null)
     {
         IsActive = false;
         var reverted = _tuner?.Revert() ?? Array.Empty<TweakResult>();
-        if (_config().RestoreOnExit) return new(_journal.RelaunchAll(_launcher), reverted);
+        if (_config().RestoreOnExit) return new(_journal.RelaunchAll(_launcher, selected), reverted);
         _journal.Clear();
         return new(Array.Empty<RelaunchResult>(), reverted);
     }
