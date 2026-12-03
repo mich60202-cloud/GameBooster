@@ -26,7 +26,7 @@ public sealed class ConfigStore
     {
         if (!File.Exists(FilePath))
         {
-            var defaults = new AppConfig();
+            var defaults = new AppConfig { ConfigVersion = AppConfig.CurrentVersion };
             Save(defaults);
             return defaults;
         }
@@ -36,7 +36,22 @@ public sealed class ConfigStore
         config.GameExes ??= new();
         config.ProtectedNames ??= new();
         config.AlwaysKillNames ??= new();
+        if (config.ConfigVersion < AppConfig.CurrentVersion)
+        {
+            Migrate(config);
+            Save(config);
+        }
         return config;
+    }
+
+    private static void Migrate(AppConfig config)
+    {
+        for (var v = config.ConfigVersion + 1; v <= AppConfig.CurrentVersion; v++)
+            if (AppConfig.ProtectedAddedInVersion.TryGetValue(v, out var names))
+                foreach (var n in names)
+                    if (!config.ProtectedNames.Contains(n, StringComparer.OrdinalIgnoreCase))
+                        config.ProtectedNames.Add(n);
+        config.ConfigVersion = AppConfig.CurrentVersion;
     }
 
     public void Save(AppConfig config)

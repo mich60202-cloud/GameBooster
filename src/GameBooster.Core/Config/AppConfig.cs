@@ -2,6 +2,11 @@ namespace GameBooster.Core.Config;
 
 public sealed class AppConfig
 {
+    public const int CurrentVersion = 2;
+
+    /// <summary>Schema version; older files get new defaults merged in on load.</summary>
+    public int ConfigVersion { get; set; }
+
     /// <summary>Global hotkey, e.g. "Ctrl+Alt+G".</summary>
     public string Hotkey { get; set; } = "Ctrl+Alt+G";
 
@@ -46,11 +51,18 @@ public sealed class AppConfig
     /// <summary>Stop Windows Update and BITS while gaming (requires administrator).</summary>
     public bool PauseBackgroundDownloads { get; set; } = true;
 
+    /// <summary>Protected names added in each config version, merged into older config files.</summary>
+    internal static readonly Dictionary<int, string[]> ProtectedAddedInVersion = new()
+    {
+        [2] = new[] { "HYP", "HYPHelper", "HoYoPlay" },
+    };
+
     public static List<string> DefaultProtectedNames() => new()
     {
         // Voice / chat
         "Discord",
         // Launchers
+        "HYP", "HYPHelper", "HoYoPlay",
         "steam", "steamwebhelper", "steamservice", "EpicGamesLauncher", "EpicWebHelper",
         "Battle.net", "Agent", "EADesktop", "EABackgroundService", "UbisoftConnect", "upc",
         "RiotClientServices", "RiotClientUx", "vgtray",
