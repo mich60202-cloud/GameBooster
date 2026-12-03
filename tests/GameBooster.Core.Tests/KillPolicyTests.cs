@@ -89,17 +89,39 @@ public class KillPolicyTests
     }
 
     [Fact]
-    public void Self_And_AncestorChain_AreProtected()
+    public void Self_IsProtected_ButParentIsNot()
     {
         var s = BaseSnapshot();
-        s.Add(P(60, "WindowsTerminal.exe", parent: 700));
-        s.Add(P(61, "pwsh.exe", parent: 60));
-        s[3] = s[3] with { ParentPid = 61 };
+        s.Add(P(60, "chrome.exe", parent: 700));
+        s[3] = s[3] with { ParentPid = 60 }; // launched from Chrome's download bar
         var r = Run(new AppConfig(), s);
 
         Assert.Equal(Verdict.Protected, r[Self].Verdict);
+        Assert.Equal(Verdict.Target, r[60].Verdict);
+    }
+
+    [Fact]
+    public void ChildrenOfUserProtected_AreProtected_ButNotChildrenOfSystemCritical()
+    {
+        var s = BaseSnapshot();
+        s.Add(P(61, "HYP.exe", parent: 700));
+        s.Add(P(62, "QtWebEngineProcess.exe", parent: 61));
+        s.Add(P(63, "notepad.exe", parent: 700));
+        var r = Run(new AppConfig { ProtectedNames = { "HYP", "explorer" } }, s);
+
         Assert.Equal(Verdict.Protected, r[61].Verdict);
-        Assert.Equal(Verdict.Protected, r[60].Verdict);
+        Assert.Equal(Verdict.Protected, r[62].Verdict);
+        Assert.Equal(Verdict.Target, r[63].Verdict);
+    }
+
+    [Fact]
+    public void GameLaunchedByProtectedLauncher_IsStillGame()
+    {
+        var s = BaseSnapshot();
+        s.Add(P(61, "HYP.exe", parent: 700));
+        s.Add(P(64, "ZenlessZoneZero.exe", parent: 61));
+        var r = Run(new AppConfig { GameExes = { "ZenlessZoneZero.exe" } }, s);
+        Assert.Equal(Verdict.Game, r[64].Verdict);
     }
 
     [Fact]

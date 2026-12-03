@@ -36,11 +36,28 @@ public class ConfigStoreTests : IDisposable
     }
 
     [Fact]
+    public void Load_OldVersion_MergesNewProtectedDefaults_Once()
+    {
+        Directory.CreateDirectory(_dir);
+        var path = Path.Combine(_dir, "config.json");
+        File.WriteAllText(path, "{ \"ProtectedNames\": [\"Discord\", \"hyp\"] }");
+
+        var loaded = new ConfigStore(path).Load();
+        Assert.Equal(AppConfig.CurrentVersion, loaded.ConfigVersion);
+        Assert.Contains("HoYoPlay", loaded.ProtectedNames);
+        Assert.Single(loaded.ProtectedNames, n => n.Equals("hyp", StringComparison.OrdinalIgnoreCase));
+
+        loaded.ProtectedNames.Remove("HoYoPlay");
+        new ConfigStore(path).Save(loaded);
+        Assert.DoesNotContain("HoYoPlay", new ConfigStore(path).Load().ProtectedNames); // user removal sticks
+    }
+
+    [Fact]
     public void Load_ToleratesCommentsAndNullLists()
     {
         Directory.CreateDirectory(_dir);
         var path = Path.Combine(_dir, "config.json");
-        File.WriteAllText(path, "{ // comment\n \"GameExes\": null, \"ProtectedNames\": [\"x\"], }");
+        File.WriteAllText(path, "{ // comment\n \"ConfigVersion\": 2, \"GameExes\": null, \"ProtectedNames\": [\"x\"], }");
 
         var loaded = new ConfigStore(path).Load();
         Assert.Empty(loaded.GameExes);

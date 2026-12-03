@@ -10,7 +10,7 @@ public sealed record Classification(ProcessInfo Process, Verdict Verdict, string
 /// <summary>
 /// Decides which processes may be closed. Rules are evaluated in order; first match wins:
 /// 1. kernel / session 0 / other sessions  2. other users  3. system-critical names
-/// 4. game + descendants  5. this app + ancestors  6. AlwaysKill  7. user-protected  8. everything else = Target.
+/// 4. game + descendants  5. this app  6. AlwaysKill  7. user-protected + their descendants  8. everything else = Target.
 /// </summary>
 public sealed class KillPolicy
 {
@@ -40,15 +40,19 @@ public sealed class KillPolicy
 
         int? selfSession = byPid.TryGetValue(_selfPid, out var self) ? self.SessionId : null;
         var gameTree = Descendants(snapshot, snapshot.Where(IsGame).Select(p => p.Pid));
-        var selfChain = Ancestors(byPid, _selfPid);
+        // Children of user-protected apps (e.g. a launcher's embedded browser) are protected too.
+        // System-critical roots (explorer!) never propagate, or every app would be protected.
+        var protectedTree = Descendants(snapshot, snapshot
+            .Where(p => _protected.Contains(NormalizeName(p.Name)) && !SystemCritical.Names.Contains(NormalizeName(p.Name)))
+            .Select(p => p.Pid));
 
         var result = new List<Classification>(snapshot.Count);
         foreach (var p in snapshot)
-            result.Add(ClassifyOne(p, selfSession, gameTree, selfChain));
+            result.Add(ClassifyOne(p, selfSession, gameTree, protectedTree));
         return result;
     }
 
-    private Classification ClassifyOne(ProcessInfo p, int? selfSession, HashSet<int> gameTree, HashSet<int> selfChain)
+    private Classification ClassifyOne(ProcessInfo p, int? selfSession, HashSet<int> gameTree, HashSet<int> protectedTree)
     {
         var name = NormalizeName(p.Name);
 
@@ -62,14 +66,16 @@ public sealed class KillPolicy
             return new(p, Verdict.Protected, "系統關鍵程式");
         if (gameTree.Contains(p.Pid))
             return new(p, Verdict.Game, IsGame(p) ? "遊戲" : "遊戲的子程式");
-        if (selfChain.Contains(p.Pid))
-            return new(p, Verdict.Protected, p.Pid == _selfPid ? "GameBooster 本身" : "GameBooster 的上層程式");
+        if (p.Pid == _selfPid)
+            return new(p, Verdict.Protected, "GameBooster 本身");
         if (_gameNames.Contains(name))
             return new(p, Verdict.Game, "遊戲");
         if (_alwaysKill.Contains(name))
             return new(p, Verdict.Target, "永遠關閉清單");
         if (_protected.Contains(name))
             return new(p, Verdict.Protected, "使用者保護清單");
+        if (protectedTree.Contains(p.Pid))
+            return new(p, Verdict.Protected, "受保護程式的子程式");
         return new(p, Verdict.Target, "背景/一般程式");
     }
 
@@ -92,20 +98,6 @@ public sealed class KillPolicy
             foreach (var c in children[pid])
                 if (parentStart == 0 || c.StartTimeUtcTicks == 0 || c.StartTimeUtcTicks >= parentStart)
                     stack.Push(c.Pid);
-        }
-        return set;
-    }
-
-    /// <summary>The process and its live ancestor chain (stops at PID reuse or cycles).</summary>
-    internal static HashSet<int> Ancestors(IReadOnlyDictionary<int, ProcessInfo> byPid, int pid)
-    {
-        var set = new HashSet<int> { pid };
-        while (byPid.TryGetValue(pid, out var cur) && byPid.TryGetValue(cur.ParentPid, out var parent))
-        {
-            if (parent.StartTimeUtcTicks != 0 && cur.StartTimeUtcTicks != 0 && parent.StartTimeUtcTicks > cur.StartTimeUtcTicks)
-                break; // parent PID was reused by a newer process
-            if (!set.Add(parent.Pid)) break;
-            pid = parent.Pid;
         }
         return set;
     }
