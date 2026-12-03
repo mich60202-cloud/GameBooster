@@ -113,3 +113,59 @@ interface ITerminator {
 | 006 | RestoreJournal 重開程式 | Claude |
 | 007 | MemoryTrimmer | Claude |
 | 008 | 打包 + README | Claude |
+
+---
+
+# v2：效能加速（筆電 + NVIDIA 獨顯，改善 FPS 低與掉幀）
+
+## 10. 目標與原則
+
+在原本「關閉程式」之外，進入遊戲模式時一併套用以下調整，結束時**全部還原**：
+
+| 編號 | 項目 | 做法 | 需要管理員 | 結束時還原 |
+|---|---|---|---|---|
+| A | 強制使用獨顯 | 寫入 `HKCU\Software\Microsoft\DirectX\UserGpuPreferences`，值名稱是遊戲完整路徑，資料 `GpuPreference=2;` | 否 | 否（屬於永久設定，下次啟動遊戲才生效） |
+| B | 電源效能 | Win11「電源模式」設為最佳效能（PowerSetActiveOverlayScheme）；沒有這個選項時改切換到「高效能」電源計畫 | 否 | 是 |
+| C | 插電檢查 | 用電池時跳出警告（NVIDIA 筆電用電池時，顯卡效能會大幅受限） | 否 | — |
+| D | CPU 優先順序 | 遊戲設為「高」，並關閉 Windows 對遊戲的省電節流（EcoQoS，避免遊戲被排到效率核心）；保留的背景程式設為「低於標準」 | 否 | 是 |
+| E | 遊戲監看 | 遊戲模式期間每 2 秒檢查一次，遊戲晚開也會補上 A／D | 否 | — |
+| F | 暫停背景下載 | 停止 Windows Update（wuauserv）與 BITS 服務 | 是（沒有管理員權限就略過） | 是 |
+| G | Windows 設定健檢 | 檢查並可一鍵修正：遊戲模式、Xbox 背景錄影（Game DVR）、硬體加速 GPU 排程（HAGS） | HAGS 需要，且要重新開機 | 否（使用者按「修正」才改） |
+
+原則：
+- 沒有超頻，也不寫入任何驅動程式設定。
+- 每一項都可以在設定中個別關閉。
+- 所有「結束時還原」的原始狀態都寫進 `%APPDATA%\GameBooster\session.json`。GameBooster 當掉或重新開機後再啟動時，也能還原。
+- 遊戲中的 FPS / 溫度顯示這次不做，之後再評估。
+
+## 11. 結構
+
+```
+Core/Tuning/
+  ITweak.cs            # Apply(context) / Revert()，回傳結果訊息
+  TweakSession.cs      # 依序套用、記錄到 session.json、反向還原、當機後復原
+  GpuPreferenceTweak   # A
+  PowerTweak           # B + C
+  PriorityTweak        # D（記錄 pid+啟動時間+原優先順序）
+  ServicePauseTweak    # F
+  GameWatcher          # E
+Core/Health/
+  HealthCheck.cs       # G：Check() → 狀態；Fix()
+Core/Native/
+  IRegistry, IPowerApi, IServiceControl, IPriorityApi   # 方便在 Linux 上做單元測試
+```
+
+進入遊戲模式的流程變成：關閉程式 → 壓縮記憶體 → **TweakSession.Apply** → 啟動 GameWatcher。
+結束遊戲模式：停止 GameWatcher → **TweakSession.Revert** → 重新開啟程式。
+
+## 12. 任務（Codex 未連線，全部由 Claude 實作）
+
+| 編號 | 任務 |
+|---|---|
+| 011 | Tweak 架構、session.json 持久化與當機復原 |
+| 012 | 獨顯偏好（A） |
+| 013 | 電源模式 / 電源計畫與插電檢查（B、C） |
+| 014 | 優先順序、EcoQoS 與遊戲監看（D、E） |
+| 015 | 暫停背景下載服務（F） |
+| 016 | Windows 設定健檢與設定視窗「效能」分頁（G） |
+| 017 | 串接 TrayApp、通知、README，發佈 v1.1 |
