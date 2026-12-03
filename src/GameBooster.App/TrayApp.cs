@@ -35,6 +35,7 @@ internal sealed class TrayApp : ApplicationContext
     private CancellationTokenSource? _cts;
     private int _remaining;
     private int _generation; // bumps on every countdown start/cancel to drop stale plans
+    private bool _exiting; // restore dialog open / exit in progress
     private SettingsForm? _settings;
 
     public TrayApp(Mutex mutex)
@@ -209,8 +210,28 @@ internal sealed class TrayApp : ApplicationContext
 
     private async Task ExitGameModeAsync()
     {
-        if (_state is State.Countdown or State.Running) return;
-        var exit = await Task.Run(_gm.Exit);
+        if (_state is State.Countdown or State.Running || _exiting) return;
+        _exiting = true;
+        try
+        {
+            await ExitGameModeCoreAsync();
+        }
+        finally
+        {
+            _exiting = false;
+        }
+    }
+
+    private async Task ExitGameModeCoreAsync()
+    {
+        IReadOnlyCollection<RestoreEntry>? selected = null;
+        var pending = _gm.PendingRelaunch;
+        if (_config.RestoreOnExit && pending.Count > 0)
+        {
+            using var dlg = new RestoreDialog(pending);
+            selected = dlg.ShowDialog() == DialogResult.OK ? dlg.Selected : Array.Empty<RestoreEntry>();
+        }
+        var exit = await Task.Run(() => _gm.Exit(selected));
         _state = State.Idle;
         UpdateUi();
         var results = exit.Relaunched;
@@ -219,7 +240,7 @@ internal sealed class TrayApp : ApplicationContext
         foreach (var t in exit.Reverted.Where(t => t.Message.Length > 0))
             _log.Info($"還原 {t.TweakName}：{t.Message}");
         var ok = results.Count(r => r.Success);
-        var text = results.Count == 0 ? "沒有需要重新開啟的程式。" : $"已重新開啟 {ok}/{results.Count} 個程式。";
+        var text = results.Count == 0 ? "沒有重新開啟任何程式。" : $"已重新開啟 {ok}/{results.Count} 個程式。";
         if (exit.Reverted.Any(t => t.Changed)) text += "\n電源與優先順序已還原。";
         foreach (var w in exit.Reverted.Where(t => t.IsWarning)) text += $"\n⚠ {w.Message}";
         Balloon("已結束遊戲模式", text);
