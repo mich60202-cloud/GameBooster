@@ -7,6 +7,9 @@ using GameBooster.Core.Memory;
 using GameBooster.Core.Processes;
 using GameBooster.Core.Restore;
 using GameBooster.Core.Termination;
+using GameBooster.Core.Tuning;
+using GameBooster.Core.Health;
+using GameBooster.Core.Native;
 
 namespace GameBooster.App;
 
@@ -19,6 +22,8 @@ internal sealed class TrayApp : ApplicationContext
     private readonly Logger _log = new(Path.Combine(ConfigStore.AppDataDirectory, "log.txt"));
     private readonly WindowsProcessSource _source = new();
     private readonly GameModeController _gm;
+    private readonly PerformanceTuner _tuner;
+    private SynchronizationContext? _ui;
     private readonly NotifyIcon _tray;
     private readonly HotkeyWindow _hotkey = new();
     private readonly System.Windows.Forms.Timer _timer = new() { Interval = 1000 };
@@ -36,9 +41,12 @@ internal sealed class TrayApp : ApplicationContext
     {
         _mutex = mutex;
         _config = LoadConfig();
+        _tuner = PerformanceTuner.CreateForWindows(Path.Combine(ConfigStore.AppDataDirectory, "session.json"),
+            _source, () => _config, Environment.ProcessId);
+        _tuner.GameTweaked += OnGameTweaked;
         _gm = new GameModeController(() => _config, _source, new WindowsProcessController(),
             new RestoreJournal(Path.Combine(ConfigStore.AppDataDirectory, "restore.json")),
-            new ShellLauncher(), Environment.ProcessId);
+            new ShellLauncher(), Environment.ProcessId, tuner: _tuner);
 
         _enterItem = new ToolStripMenuItem("進入遊戲模式", null, (_, _) => OnHotkey());
         _exitItem = new ToolStripMenuItem("結束遊戲模式", null, (_, _) => _ = ExitGameModeAsync());
@@ -54,6 +62,7 @@ internal sealed class TrayApp : ApplicationContext
         });
 
         _tray = new NotifyIcon { ContextMenuStrip = menu, Visible = true };
+        _ui = SynchronizationContext.Current; // WinForms context is installed once the first control exists
         _tray.DoubleClick += (_, _) => ShowSettings();
         _hotkey.Pressed += (_, _) => OnHotkey();
         _timer.Tick += (_, _) => OnTick();
@@ -65,7 +74,7 @@ internal sealed class TrayApp : ApplicationContext
         if (_config.GameExes.Count == 0)
             Balloon("尚未設定遊戲", "請在「設定」中加入遊戲的執行檔，避免遊戲本身被關閉。", ToolTipIcon.Warning);
         else if (_state == State.Active)
-            Balloon("上次的遊戲模式尚未結束", $"按 {_config.Hotkey} 可結束並重新開啟先前關閉的程式。");
+            Balloon("上次的遊戲模式尚未結束", $"按 {_config.Hotkey} 可結束，並還原電源與優先順序設定、重新開啟先前關閉的程式。");
     }
 
     private AppConfig LoadConfig()
@@ -178,7 +187,9 @@ internal sealed class TrayApp : ApplicationContext
             var sb = new StringBuilder($"已關閉 {result.Termination.Closed.Count()} 個程式");
             if (total > 0) sb.Append($"，可用記憶體 {Format.Bytes(availBefore)} → {Format.Bytes(availAfter)}");
             if (result.Termination.Failed.Any()) sb.Append($"\n{result.Termination.Failed.Count()} 個無法關閉（詳見記錄檔）");
-            if (result.Trim?.StandbyMessage is { } msg && _config.PurgeStandbyList) sb.Append($"\n{msg}");
+            var tuned = result.Tweaks.Where(t => t.Changed).Select(t => t.TweakName).ToList();
+            if (tuned.Count > 0) sb.Append($"\n已調整：{string.Join("、", tuned)}");
+            foreach (var w in result.Tweaks.Where(t => t.IsWarning)) sb.Append($"\n⚠ {w.TweakName}：{w.Message}");
             Balloon($"遊戲模式已啟用 — 再按 {_config.Hotkey} 結束", sb.ToString());
         }
         catch (Exception ex)
@@ -199,13 +210,19 @@ internal sealed class TrayApp : ApplicationContext
     private async Task ExitGameModeAsync()
     {
         if (_state is State.Countdown or State.Running) return;
-        var results = await Task.Run(_gm.Exit);
+        var exit = await Task.Run(_gm.Exit);
         _state = State.Idle;
         UpdateUi();
+        var results = exit.Relaunched;
         foreach (var r in results.Where(r => !r.Success))
             _log.Info($"重新開啟失敗：{r.Entry.ExePath} — {r.Error}");
+        foreach (var t in exit.Reverted.Where(t => t.Message.Length > 0))
+            _log.Info($"還原 {t.TweakName}：{t.Message}");
         var ok = results.Count(r => r.Success);
-        Balloon("已結束遊戲模式", results.Count == 0 ? "沒有需要重新開啟的程式。" : $"已重新開啟 {ok}/{results.Count} 個程式。");
+        var text = results.Count == 0 ? "沒有需要重新開啟的程式。" : $"已重新開啟 {ok}/{results.Count} 個程式。";
+        if (exit.Reverted.Any(t => t.Changed)) text += "\n電源與優先順序已還原。";
+        foreach (var w in exit.Reverted.Where(t => t.IsWarning)) text += $"\n⚠ {w.Message}";
+        Balloon("已結束遊戲模式", text);
     }
 
     private void LogResult(GameModeResult result)
@@ -215,7 +232,17 @@ internal sealed class TrayApp : ApplicationContext
             sb.Append($"\n  {r.Outcome,-16} {r.Process.Name} (PID {r.Process.Pid}, {Format.Bytes(r.Process.WorkingSetBytes)}){(r.Error is null ? "" : " — " + r.Error)}");
         if (result.Trim is { } t)
             sb.Append($"\n  壓縮 {t.TrimmedProcesses} 個程式的記憶體；清除待命記憶體：{(t.StandbyPurged ? "成功" : t.StandbyMessage ?? "未啟用")}");
+        foreach (var tw in result.Tweaks)
+            sb.Append($"\n  [{tw.TweakName}] {tw.Message}");
         _log.Info(sb.ToString());
+    }
+
+    private void OnGameTweaked(IReadOnlyList<TweakResult> results)
+    {
+        _log.Info("遊戲啟動，補套用：" + string.Join("；", results.Select(r => $"[{r.TweakName}] {r.Message}")));
+        var warnings = results.Where(r => r.IsWarning).ToList();
+        if (warnings.Count == 0) return;
+        _ui?.Post(_ => Balloon("偵測到遊戲啟動", string.Join("\n", warnings.Select(w => w.Message)), ToolTipIcon.Warning), null);
     }
 
     // ---- UI helpers ----
@@ -249,7 +276,8 @@ internal sealed class TrayApp : ApplicationContext
             _settings.Activate();
             return;
         }
-        _settings = new SettingsForm(_config, PreviewPlan);
+        _settings = new SettingsForm(_config, PreviewPlan,
+            () => new HealthChecker(new WindowsRegistry(), new WindowsPowerApi(), IsElevated));
         _settings.Saved += (_, cfg) =>
         {
             _store.Save(cfg);
@@ -293,6 +321,15 @@ internal sealed class TrayApp : ApplicationContext
     {
         _timer.Stop();
         _cts?.Cancel();
+        // Don't leave power mode / priorities changed after quitting; closed apps stay in the journal.
+        try
+        {
+            foreach (var t in _tuner.Revert()) _log.Info($"離開時還原 {t.TweakName}：{t.Message}");
+        }
+        catch (Exception ex)
+        {
+            _log.Info($"離開時還原失敗：{ex.Message}");
+        }
         _tray.Visible = false;
         base.ExitThreadCore();
     }
@@ -302,6 +339,7 @@ internal sealed class TrayApp : ApplicationContext
         if (disposing)
         {
             _hotkey.Dispose();
+            _tuner.Dispose();
             _timer.Dispose();
             _tray.Dispose();
             _settings?.Dispose();

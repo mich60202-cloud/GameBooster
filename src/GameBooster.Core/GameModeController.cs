@@ -4,6 +4,7 @@ using GameBooster.Core.Policy;
 using GameBooster.Core.Processes;
 using GameBooster.Core.Restore;
 using GameBooster.Core.Termination;
+using GameBooster.Core.Tuning;
 
 namespace GameBooster.Core;
 
@@ -17,7 +18,9 @@ public sealed record GameModePlan(IReadOnlyList<Classification> Classified)
     public long TargetBytes => Targets.Sum(p => p.WorkingSetBytes);
 }
 
-public sealed record GameModeResult(TerminationReport Termination, TrimReport? Trim);
+public sealed record GameModeResult(TerminationReport Termination, TrimReport? Trim, IReadOnlyList<TweakResult> Tweaks);
+
+public sealed record ExitResult(IReadOnlyList<RelaunchResult> Relaunched, IReadOnlyList<TweakResult> Reverted);
 
 /// <summary>Orchestrates one game-mode session: plan → close → record → trim, and exit → relaunch.</summary>
 public sealed class GameModeController
@@ -29,6 +32,7 @@ public sealed class GameModeController
     private readonly IAppLauncher _launcher;
     private readonly int _selfPid;
     private readonly Func<IEnumerable<ProcessInfo>, bool, TrimReport> _trim;
+    private readonly PerformanceTuner? _tuner;
 
     public GameModeController(
         Func<AppConfig> config,
@@ -38,8 +42,10 @@ public sealed class GameModeController
         IAppLauncher launcher,
         int selfPid,
         Func<IEnumerable<ProcessInfo>, bool, TrimReport>? trim = null,
-        TimeSpan? pollInterval = null)
+        TimeSpan? pollInterval = null,
+        PerformanceTuner? tuner = null)
     {
+        _tuner = tuner;
         _config = config;
         _source = source;
         _terminator = new ProcessTerminator(controller, pollInterval);
@@ -52,7 +58,7 @@ public sealed class GameModeController
     public bool IsActive { get; private set; }
 
     /// <summary>True if a previous session closed apps that were never relaunched (e.g. after a crash).</summary>
-    public bool HasPendingRestore => _journal.Entries.Count > 0;
+    public bool HasPendingRestore => _journal.Entries.Count > 0 || (_tuner?.HasPending ?? false);
 
     public GameModePlan Plan() =>
         new(new KillPolicy(_config(), _selfPid).Classify(_source.Snapshot()));
@@ -68,7 +74,7 @@ public sealed class GameModeController
         if (closed.Count > 0) _journal.Record(closed);
 
         if (report.WasCancelled)
-            return new(report, null);
+            return new(report, null, Array.Empty<TweakResult>());
 
         IsActive = true;
         TrimReport? trim = null;
@@ -77,15 +83,17 @@ public sealed class GameModeController
             var candidates = config.TrimMemory ? MemoryTrimmer.SelectTrimCandidates(plan.Classified) : Array.Empty<ProcessInfo>();
             trim = _trim(candidates, config.PurgeStandbyList);
         }
-        return new(report, trim);
+        var tweaks = _tuner?.Apply(new TweakContext(config, plan.Classified)) ?? Array.Empty<TweakResult>();
+        return new(report, trim, tweaks);
     }
 
     /// <summary>Leaves game mode; relaunches closed apps if enabled, otherwise forgets them.</summary>
-    public IReadOnlyList<RelaunchResult> Exit()
+    public ExitResult Exit()
     {
         IsActive = false;
-        if (_config().RestoreOnExit) return _journal.RelaunchAll(_launcher);
+        var reverted = _tuner?.Revert() ?? Array.Empty<TweakResult>();
+        if (_config().RestoreOnExit) return new(_journal.RelaunchAll(_launcher), reverted);
         _journal.Clear();
-        return Array.Empty<RelaunchResult>();
+        return new(Array.Empty<RelaunchResult>(), reverted);
     }
 }

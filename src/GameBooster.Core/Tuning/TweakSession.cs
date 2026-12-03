@@ -133,7 +133,7 @@ public sealed class TweakSession
     {
         if (entries.Count == 0)
         {
-            File.Delete(_filePath);
+            if (File.Exists(_filePath)) File.Delete(_filePath);
             return;
         }
         Directory.CreateDirectory(Path.GetDirectoryName(_filePath)!);
