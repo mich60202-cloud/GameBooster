@@ -16,18 +16,25 @@ internal sealed class SettingsForm : Form
     private readonly CheckBox _restore = new() { Text = "結束遊戲模式時重新開啟被關閉的程式", AutoSize = true };
     private readonly CheckBox _trim = new() { Text = "壓縮保留程式（Discord、Steam 等）的記憶體", AutoSize = true };
     private readonly CheckBox _purge = new() { Text = "清除系統待命記憶體（需系統管理員）", AutoSize = true };
+    private readonly CheckBox _gpu = new() { Text = "遊戲強制使用獨立顯示卡", AutoSize = true };
+    private readonly CheckBox _power = new() { Text = "電源模式切換為最佳效能（結束後還原）", AutoSize = true };
+    private readonly CheckBox _gamePrio = new() { Text = "提高遊戲 CPU 優先順序", AutoSize = true };
+    private readonly CheckBox _bgPrio = new() { Text = "降低背景程式優先順序（Discord、OBS 除外）", AutoSize = true };
+    private readonly CheckBox _pauseDl = new() { Text = "暫停 Windows Update 背景下載（需系統管理員）", AutoSize = true };
+    private readonly Func<GameBooster.Core.Health.HealthChecker> _health;
 
     public event EventHandler<AppConfig>? Saved;
 
-    public SettingsForm(AppConfig config, Func<AppConfig, GameModePlan> preview)
+    public SettingsForm(AppConfig config, Func<AppConfig, GameModePlan> preview, Func<GameBooster.Core.Health.HealthChecker> health)
     {
         _preview = preview;
+        _health = health;
         Text = "GameBooster 設定";
         Font = new Font("Microsoft JhengHei UI", 9F);
         AutoScaleMode = AutoScaleMode.Dpi;
         StartPosition = FormStartPosition.CenterScreen;
-        MinimumSize = new Size(620, 640);
-        Size = new Size(680, 720);
+        MinimumSize = new Size(620, 700);
+        Size = new Size(700, 860);
 
         _hotkey.Text = config.Hotkey;
         _games.Text = string.Join(Environment.NewLine, config.GameExes);
@@ -38,6 +45,11 @@ internal sealed class SettingsForm : Form
         _restore.Checked = config.RestoreOnExit;
         _trim.Checked = config.TrimMemory;
         _purge.Checked = config.PurgeStandbyList;
+        _gpu.Checked = config.PreferDiscreteGpu;
+        _power.Checked = config.BoostPower;
+        _gamePrio.Checked = config.BoostGamePriority;
+        _bgPrio.Checked = config.LowerBackgroundPriority;
+        _pauseDl.Checked = config.PauseBackgroundDownloads;
 
         var browse = new Button { Text = "加入遊戲執行檔...", AutoSize = true };
         browse.Click += (_, _) => BrowseGame();
@@ -58,6 +70,11 @@ internal sealed class SettingsForm : Form
         var checks = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true };
         checks.Controls.AddRange(new Control[] { _restore, _trim, _purge });
         AddRow(grid, "選項", checks, null);
+        var perf = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true };
+        var healthBtn = new Button { Text = "Windows 效能健檢...", AutoSize = true };
+        healthBtn.Click += (_, _) => { using var f = new HealthForm(_health()); f.ShowDialog(this); };
+        perf.Controls.AddRange(new Control[] { _gpu, _power, _gamePrio, _bgPrio, _pauseDl, healthBtn });
+        AddRow(grid, "效能加速", perf, null);
 
         var previewBtn = new Button { Text = "預覽會被關閉的程式", AutoSize = true };
         previewBtn.Click += (_, _) => ShowPreview();
@@ -133,6 +150,11 @@ internal sealed class SettingsForm : Form
         RestoreOnExit = _restore.Checked,
         TrimMemory = _trim.Checked,
         PurgeStandbyList = _purge.Checked,
+        PreferDiscreteGpu = _gpu.Checked,
+        BoostPower = _power.Checked,
+        BoostGamePriority = _gamePrio.Checked,
+        LowerBackgroundPriority = _bgPrio.Checked,
+        PauseBackgroundDownloads = _pauseDl.Checked,
     };
 
     private void Save()
