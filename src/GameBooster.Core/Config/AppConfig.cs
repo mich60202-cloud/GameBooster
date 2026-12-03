@@ -29,6 +29,23 @@ public sealed class AppConfig
     /// <summary>Purge the standby list (requires administrator).</summary>
     public bool PurgeStandbyList { get; set; } = true;
 
+    // ---- v2 performance tweaks ----
+
+    /// <summary>Set Windows graphics preference of game executables to the discrete GPU.</summary>
+    public bool PreferDiscreteGpu { get; set; } = true;
+
+    /// <summary>Switch power mode / plan to maximum performance while gaming.</summary>
+    public bool BoostPower { get; set; } = true;
+
+    /// <summary>Raise game priority to High and opt it out of power throttling.</summary>
+    public bool BoostGamePriority { get; set; } = true;
+
+    /// <summary>Lower surviving background apps to Below normal (voice / recording apps excluded).</summary>
+    public bool LowerBackgroundPriority { get; set; } = true;
+
+    /// <summary>Stop Windows Update and BITS while gaming (requires administrator).</summary>
+    public bool PauseBackgroundDownloads { get; set; } = true;
+
     public static List<string> DefaultProtectedNames() => new()
     {
         // Voice / chat
