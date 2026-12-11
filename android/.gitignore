@@ -1,0 +1,8 @@
+.gradle/
+build/
+local.properties
+*.jks
+*.keystore
+adb-tools/platform-tools/
+adb-tools/*.apk
+adb-tools/disabled-packages.txt
