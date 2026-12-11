@@ -1,0 +1,38 @@
+# Galaxy Tab A8 built-in apps that can be disabled (pm disable-user, fully reversible with restore.bat).
+# Format: package|label|recommended (y = selected by default)
+com.samsung.android.bixby.agent|Bixby 語音助理|y
+com.samsung.android.bixby.wakeup|Bixby 語音喚醒|y
+com.samsung.android.bixbyvision.framework|Bixby Vision|y
+com.samsung.android.visionintelligence|Bixby Vision 智慧辨識|y
+com.samsung.android.app.spage|Samsung Free|y
+com.samsung.android.app.tips|使用提示|y
+com.samsung.android.game.gamehome|Game Launcher|y
+com.samsung.android.game.gametools|Game Booster|y
+com.samsung.android.ardrawing|AR 塗鴉|y
+com.samsung.android.aremoji|AR Emoji|y
+com.samsung.android.aremojieditor|AR Emoji 編輯器|y
+com.samsung.android.stickercenter|貼圖中心|y
+com.sec.android.app.kidshome|兒童模式|y
+com.samsung.android.kidsinstaller|兒童模式安裝程式|y
+com.samsung.android.app.watchmanagerstub|Galaxy Wearable 預載程式|y
+com.samsung.android.tvplus|Samsung TV Plus|y
+com.samsung.android.voc|Samsung Members|y
+com.facebook.appmanager|Facebook App Manager|y
+com.facebook.services|Facebook Services|y
+com.facebook.system|Facebook App Installer|y
+com.netflix.partner.activation|Netflix 預載啟用程式|y
+com.facebook.katana|Facebook|n
+com.netflix.mediaclient|Netflix|n
+com.spotify.music|Spotify|n
+com.linkedin.android|LinkedIn|n
+com.microsoft.skydrive|OneDrive|n
+com.microsoft.office.officehubrow|Microsoft 365 (Office)|n
+com.samsung.android.app.reminder|Samsung Reminder|n
+com.samsung.android.app.notes|Samsung Notes|n
+com.samsung.android.app.routines|模式與常規|n
+com.samsung.android.forest|數位健康|n
+com.sec.android.app.sbrowser|Samsung Internet|n
+com.google.android.apps.youtube.music|YouTube Music|n
+com.google.android.apps.tachyon|Google Meet|n
+com.google.android.apps.subscriptions.red|Google One|n
+com.google.android.videos|Google TV|n
