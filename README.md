@@ -115,3 +115,7 @@ Xbox Game Bar 和 Windows 小工具（例如 Spotify Widget）被關閉後，Win
 dotnet test
 ./publish.ps1
 ```
+
+## Android 版
+
+舊 Android 平板當遠端桌面用的加速工具，請見 [android/README.md](android/README.md)。
