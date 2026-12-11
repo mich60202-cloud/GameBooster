@@ -1,4 +1,4 @@
-# GameBooster for Android 架構設計（草案，待確認）
+# GameBooster for Android 架構設計
 
 ## 1. 目標
 
@@ -54,8 +54,19 @@ android/
 - 所有調整都**可還原**；只停用不解除安裝；黑名單保護系統關鍵套件（launcher、輸入法、Google Play 服務、系統 UI 等）。
 - 不收集、不上傳任何資料；不需要網路權限。
 
-## 4. 待你確認的問題
-1. 平板的**品牌型號與 Android 版本**？（設定 → 關於平板）——決定 minSdk 與內建 App 清單。
-2. 你有沒有 **Windows 電腦和 USB 線**可以做一次性設定？沒有的話只能做「健檢＋引導到設定頁」，效果會打折。
-3. 程式碼放在這個 repo 的 `android/` 資料夾，還是另開新 repo？
-4. 「降低解析度」要不要做？（有些 App 版面會變大/變模糊，但遊戲最有感）
+## 4. 已確認的決定（2026-12-11）
+- 裝置：**Samsung Galaxy Tab A8**（SM-X200/X205，Unisoc T618，3–4 GB RAM，Android 11 出廠可升到 14）→ minSdk 30、targetSdk 35。
+- 主要用途：**當遠端桌面使用**，很少玩遊戲 → 加速模式改名「遠端模式」，健檢加入遠端相關檢查（Wi-Fi 頻段/訊號、遠端 App 是否被省電限制）。
+- 有 Windows 電腦和 USB 線 → 做電腦端一次性設定。
+- 程式碼放本 repo `android/`。
+- **不做**降低解析度；**不做**「耗資源 App」清單（內建 App 改由電腦端腳本處理）。
+- 「結束遠端模式」入口：App 內開關＋**快速設定磚**（下拉通知列即可切換），不使用常駐前景服務以免多吃資源。
+
+## 5. 遠端模式調整項
+| 項目 | 實作 | 需要 |
+|---|---|---|
+| 動畫 0.5x / 關閉 | `Settings.Global` 三個 animation scale | WRITE_SECURE_SETTINGS（adb 授權） |
+| 螢幕逾時延長為 30 分鐘 | `Settings.System.SCREEN_OFF_TIMEOUT` | WRITE_SETTINGS（adb appops 授權） |
+| 勿擾 | `NotificationManager.setInterruptionFilter(PRIORITY)` | 通知政策存取（使用者在設定頁開啟） |
+
+`core` 以 `Knob`（read/write 一個值）抽象每個調整點；`BoostSession` 先把原值寫入備份、再套用，任何一項失敗就回滾；結束時依備份還原，還原失敗的項目留在備份裡下次再試。
