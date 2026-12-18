@@ -169,3 +169,54 @@ Core/Native/
 | 015 | 暫停背景下載服務（F） |
 | 016 | Windows 設定健檢與設定視窗「效能」分頁（G） |
 | 017 | 串接 TrayApp、通知、README，發佈 v1.1 |
+
+---
+
+# v3：狂暴模式
+
+## 13. 目標
+
+「狂暴模式」＝一般遊戲模式的全部功能，再加上：
+
+| 項目 | 做法 | 需要管理員 | 結束時還原 |
+|---|---|---|---|
+| 停止非必要系統服務 | 只停**白名單**中、確定可以安全暫停的服務（見下表），原本沒在執行的不碰 | 是 | 是，只重新啟動自己停掉的服務 |
+| 遊戲中持續清理記憶體 | 每 30 秒檢查一次，可用記憶體低於 1 GB 時清除系統待命記憶體，兩次之間至少間隔 2 分鐘 | 是 | — |
+
+- 只能從系統匣右鍵選單「進入狂暴模式」開啟（避免誤觸）；結束方式和一般遊戲模式相同（快捷鍵或選單）。
+- 沒有系統管理員權限時，會先詢問是否以系統管理員身分重新啟動。
+- 狂暴模式期間圖示顯示為紅色。
+- 停掉的服務會寫進 session.json，當機或重新開機後也能還原（服務在重新開機後本來就會自動恢復）。
+
+### 會停止的服務（預設清單，可在 config.json 的 `BerserkServices` 修改）
+
+| 服務 | 用途 |
+|---|---|
+| WSearch | Windows 搜尋索引（背景讀寫硬碟） |
+| SysMain | 預先載入常用程式到記憶體（占記憶體與硬碟） |
+| DiagTrack、dmwappushservice | 遙測、診斷資料上傳 |
+| WerSvc | 錯誤報告 |
+| wuauserv、BITS、DoSvc | Windows Update 與傳遞最佳化下載 |
+| Spooler | 列印多工緩衝處理器 |
+| MapsBroker | 離線地圖下載 |
+| edgeupdate、edgeupdatem、gupdate、gupdatem | Edge / Chrome 自動更新 |
+| DSAService、DSAUpdateService | Intel 驅動程式與支援助理 |
+| LenovoVantageService、ImControllerService | Lenovo Vantage 背景服務 |
+
+**絕對不碰**（不在清單上就不會停）：音效、網路、Wi-Fi、防火牆、Windows Defender、顯示卡驅動、輸入法、Xbox 服務（部分遊戲需要）、反作弊（HoYoProtect、EasyAntiCheat、BattlEye、Vanguard）。
+
+## 14. 結構
+
+```
+Core/Tuning/BerserkServiceTweak.cs   # 依 config.BerserkServices 停止 / 還原（ITweak，可當機復原）
+Core/Memory/MemoryGuard.cs           # 定時檢查可用記憶體並清除待命記憶體；IMemoryApi 方便測試
+TweakContext.Berserk                 # 狂暴模式才啟用上面兩項
+```
+
+## 15. 任務
+
+| 編號 | 任務 |
+|---|---|
+| 021 | BerserkServiceTweak + 設定檔服務清單 |
+| 022 | MemoryGuard（定時清理記憶體） |
+| 023 | 右鍵選單、紅色圖示、管理員檢查、README，發佈 v1.3 |
