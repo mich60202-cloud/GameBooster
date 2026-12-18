@@ -36,6 +36,7 @@ public sealed class ConfigStore
         config.GameExes ??= new();
         config.ProtectedNames ??= new();
         config.AlwaysKillNames ??= new();
+        config.BerserkServices ??= AppConfig.DefaultBerserkServices();
         if (config.ConfigVersion < AppConfig.CurrentVersion)
         {
             Migrate(config);

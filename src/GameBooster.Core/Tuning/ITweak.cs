@@ -6,7 +6,8 @@ using GameBooster.Core.Processes;
 namespace GameBooster.Core.Tuning;
 
 /// <param name="Classified">Snapshot classification at the moment game mode was entered.</param>
-public sealed record TweakContext(AppConfig Config, IReadOnlyList<Classification> Classified)
+/// <param name="Berserk">Berserk mode: also stop non-essential services and guard memory.</param>
+public sealed record TweakContext(AppConfig Config, IReadOnlyList<Classification> Classified, bool Berserk = false)
 {
     public IEnumerable<ProcessInfo> GameProcesses =>
         Classified.Where(c => c.Verdict == Verdict.Game).Select(c => c.Process);

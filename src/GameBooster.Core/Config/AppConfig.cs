@@ -2,7 +2,7 @@ namespace GameBooster.Core.Config;
 
 public sealed class AppConfig
 {
-    public const int CurrentVersion = 2;
+    public const int CurrentVersion = 3;
 
     /// <summary>Schema version; older files get new defaults merged in on load.</summary>
     public int ConfigVersion { get; set; }
@@ -55,6 +55,22 @@ public sealed class AppConfig
     internal static readonly Dictionary<int, string[]> ProtectedAddedInVersion = new()
     {
         [2] = new[] { "HYP", "HYPHelper", "HoYoPlay" },
+    };
+
+    // ---- v3 berserk mode ----
+
+    /// <summary>Services stopped in berserk mode (allow-list; anything else is never touched).</summary>
+    public List<string> BerserkServices { get; set; } = DefaultBerserkServices();
+
+    /// <summary>Berserk memory guard purges the standby list when available RAM drops below this.</summary>
+    public int BerserkLowMemoryMB { get; set; } = 1024;
+
+    public static List<string> DefaultBerserkServices() => new()
+    {
+        "WSearch", "SysMain", "DiagTrack", "dmwappushservice", "WerSvc",
+        "wuauserv", "BITS", "DoSvc", "Spooler", "MapsBroker",
+        "edgeupdate", "edgeupdatem", "gupdate", "gupdatem",
+        "DSAService", "DSAUpdateService", "LenovoVantageService", "ImControllerService",
     };
 
     public static List<string> DefaultProtectedNames() => new()
