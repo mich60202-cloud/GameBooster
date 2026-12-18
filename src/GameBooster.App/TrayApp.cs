@@ -27,7 +27,7 @@ internal sealed class TrayApp : ApplicationContext
     private readonly NotifyIcon _tray;
     private readonly HotkeyWindow _hotkey = new();
     private readonly System.Windows.Forms.Timer _timer = new() { Interval = 1000 };
-    private readonly ToolStripMenuItem _enterItem, _exitItem, _adminItem, _autostartItem;
+    private readonly ToolStripMenuItem _enterItem, _berserkItem, _exitItem, _adminItem, _autostartItem;
 
     private AppConfig _config;
     private State _state = State.Idle;
@@ -36,6 +36,7 @@ internal sealed class TrayApp : ApplicationContext
     private int _remaining;
     private int _generation; // bumps on every countdown start/cancel to drop stale plans
     private bool _exiting; // restore dialog open / exit in progress
+    private bool _berserk; // the pending / active session is berserk mode
     private SettingsForm? _settings;
 
     public TrayApp(Mutex mutex)
@@ -45,11 +46,18 @@ internal sealed class TrayApp : ApplicationContext
         _tuner = PerformanceTuner.CreateForWindows(Path.Combine(ConfigStore.AppDataDirectory, "session.json"),
             _source, () => _config, Environment.ProcessId);
         _tuner.GameTweaked += OnGameTweaked;
+        _tuner.MemoryPurged += (before, after) =>
+            _log.Info($"記憶體守護：可用記憶體 {Format.Bytes(before)} → {Format.Bytes(after)}");
         _gm = new GameModeController(() => _config, _source, new WindowsProcessController(),
             new RestoreJournal(Path.Combine(ConfigStore.AppDataDirectory, "restore.json")),
             new ShellLauncher(), Environment.ProcessId, tuner: _tuner);
 
         _enterItem = new ToolStripMenuItem("進入遊戲模式", null, (_, _) => OnHotkey());
+        _berserkItem = new ToolStripMenuItem("進入狂暴模式", null, (_, _) => StartBerserk())
+        {
+            ForeColor = Color.Firebrick,
+            ToolTipText = "遊戲模式 + 暫停非必要系統服務 + 遊戲中自動清理記憶體（需系統管理員）",
+        };
         _exitItem = new ToolStripMenuItem("結束遊戲模式", null, (_, _) => _ = ExitGameModeAsync());
         _adminItem = new ToolStripMenuItem("以系統管理員身分重新啟動", null, (_, _) => RestartAsAdmin()) { Visible = !IsElevated() };
         _autostartItem = new ToolStripMenuItem("開機時以系統管理員自動啟動", null, (_, _) => ToggleAutostart())
@@ -59,7 +67,7 @@ internal sealed class TrayApp : ApplicationContext
         var menu = new ContextMenuStrip();
         menu.Items.AddRange(new ToolStripItem[]
         {
-            _enterItem, _exitItem, new ToolStripSeparator(),
+            _enterItem, _berserkItem, _exitItem, new ToolStripSeparator(),
             new ToolStripMenuItem("設定...", null, (_, _) => ShowSettings()),
             new ToolStripMenuItem("開啟記錄檔", null, (_, _) => OpenFile(_log.FilePath)),
             _autostartItem, _adminItem, new ToolStripSeparator(),
@@ -111,12 +119,29 @@ internal sealed class TrayApp : ApplicationContext
     {
         switch (_state)
         {
-            case State.Idle: _ = StartCountdownAsync(); break;
+            case State.Idle: _berserk = false; _ = StartCountdownAsync(); break;
             case State.Countdown: CancelCountdown(); break;
             case State.Running: _cts?.Cancel(); break; // stops before force-kill phase
             case State.Active: _ = ExitGameModeAsync(); break;
         }
     }
+
+    private void StartBerserk()
+    {
+        if (_state != State.Idle) return;
+        if (!IsElevated())
+        {
+            var answer = MessageBox.Show(
+                "狂暴模式需要以系統管理員身分執行，才能暫停系統服務與清理記憶體。\n\n要現在以系統管理員身分重新啟動 GameBooster 嗎？\n（重新啟動後請再從選單選一次「進入狂暴模式」）",
+                "GameBooster 狂暴模式", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+            if (answer == DialogResult.Yes) RestartAsAdmin();
+            return;
+        }
+        _berserk = true;
+        _ = StartCountdownAsync();
+    }
+
+    private string ModeName => _berserk ? "狂暴模式" : "遊戲模式";
 
     private async Task StartCountdownAsync()
     {
@@ -140,8 +165,9 @@ internal sealed class TrayApp : ApplicationContext
         _cts = new CancellationTokenSource();
         _remaining = Math.Max(0, _config.CountdownSeconds);
         var gameNote = _plan.GameRunning ? "" : "（遊戲尚未啟動）";
-        Balloon($"{_remaining} 秒後進入遊戲模式{gameNote}",
-            $"將關閉 {_plan.Targets.Count} 個程式，約釋放 {Format.Bytes(_plan.TargetBytes)}。\n再按 {_config.Hotkey} 取消。");
+        var extra = _berserk ? "，並暫停非必要系統服務" : "";
+        Balloon($"{_remaining} 秒後進入{ModeName}{gameNote}",
+            $"將關閉 {_plan.Targets.Count} 個程式（約 {Format.Bytes(_plan.TargetBytes)}）{extra}。\n按 {_config.Hotkey} 取消。");
         if (_remaining == 0) _ = EnterAsync();
         else _timer.Start();
     }
@@ -166,6 +192,7 @@ internal sealed class TrayApp : ApplicationContext
         _cts = null;
         _plan = null;
         _state = State.Idle;
+        _berserk = false;
         UpdateUi();
         Balloon("已取消", "沒有關閉任何程式。");
     }
@@ -178,11 +205,13 @@ internal sealed class TrayApp : ApplicationContext
         var (availBefore, _) = MemoryStatus.GetPhysical();
         try
         {
-            var result = await Task.Run(() => _gm.EnterAsync(_plan, _cts.Token));
+            var berserk = _berserk;
+            var result = await Task.Run(() => _gm.EnterAsync(_plan, _cts.Token, berserk));
             LogResult(result);
             if (result.Termination.WasCancelled)
             {
                 _state = _gm.HasPendingRestore ? State.Active : State.Idle;
+                _berserk = false;
                 Balloon("已中止", $"已關閉 {result.Termination.Closed.Count()} 個程式，其餘未處理。");
                 return;
             }
@@ -195,13 +224,14 @@ internal sealed class TrayApp : ApplicationContext
             var tuned = result.Tweaks.Where(t => t.Changed).Select(t => t.TweakName).ToList();
             if (tuned.Count > 0) sb.Append($"\n已調整：{string.Join("、", tuned)}");
             foreach (var w in result.Tweaks.Where(t => t.IsWarning)) sb.Append($"\n⚠ {w.TweakName}：{w.Message}");
-            Balloon($"遊戲模式已啟用 — 再按 {_config.Hotkey} 結束", sb.ToString());
+            Balloon($"{ModeName}已啟用 — 按 {_config.Hotkey} 結束", sb.ToString());
         }
         catch (Exception ex)
         {
             _log.Info($"進入遊戲模式失敗：{ex}");
             Balloon("發生錯誤", ex.Message, ToolTipIcon.Error);
             _state = _gm.HasPendingRestore ? State.Active : State.Idle;
+            _berserk = _berserk && _gm.IsBerserk;
         }
         finally
         {
@@ -237,6 +267,7 @@ internal sealed class TrayApp : ApplicationContext
         }
         var exit = await Task.Run(() => _gm.Exit(selected));
         _state = State.Idle;
+        _berserk = false;
         UpdateUi();
         var results = exit.Relaunched;
         foreach (var r in results.Where(r => !r.Success))
@@ -245,7 +276,7 @@ internal sealed class TrayApp : ApplicationContext
             _log.Info($"還原 {t.TweakName}：{t.Message}");
         var ok = results.Count(r => r.Success);
         var text = results.Count == 0 ? "沒有重新開啟任何程式。" : $"已重新開啟 {ok}/{results.Count} 個程式。";
-        if (exit.Reverted.Any(t => t.Changed)) text += "\n電源與優先順序已還原。";
+        if (exit.Reverted.Any(t => t.Changed)) text += "\n電源、優先順序與系統服務已還原。";
         foreach (var w in exit.Reverted.Where(t => t.IsWarning)) text += $"\n⚠ {w.Message}";
         Balloon("已結束遊戲模式", text);
     }
@@ -276,18 +307,21 @@ internal sealed class TrayApp : ApplicationContext
     {
         _tray.Icon = _state switch
         {
+            State.Active when _berserk => TrayIcons.Berserk,
             State.Active => TrayIcons.Active,
+            State.Countdown or State.Running when _berserk => TrayIcons.Berserk,
             State.Countdown or State.Running => TrayIcons.Countdown,
             _ => TrayIcons.Idle,
         };
         _tray.Text = _state switch
         {
-            State.Active => $"GameBooster — 遊戲模式中（{_config.Hotkey} 結束）",
+            State.Active => $"GameBooster — {ModeName}中（{_config.Hotkey} 結束）",
             State.Countdown => "GameBooster — 準備中…",
             State.Running => "GameBooster — 正在關閉程式…",
             _ => $"GameBooster — 待命（{_config.Hotkey} 進入遊戲模式）",
         };
         _enterItem.Enabled = _state == State.Idle;
+        _berserkItem.Enabled = _state == State.Idle;
         _exitItem.Enabled = _state == State.Active;
     }
 

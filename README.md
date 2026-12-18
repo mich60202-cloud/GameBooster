@@ -30,6 +30,34 @@
 
 也可以從系統匣右鍵選單操作。關閉的程式明細記錄在「開啟記錄檔」裡。
 
+## 狂暴模式（v1.3 新增）
+
+在系統匣圖示按右鍵，選 **「進入狂暴模式」**（紅色字）。為了避免誤觸，只能從選單開啟，結束方式和一般遊戲模式一樣（按快捷鍵或選單「結束遊戲模式」）。狂暴模式期間圖示是紅色的。
+
+狂暴模式＝一般遊戲模式的全部功能，再加上：
+
+1. **暫停非必要系統服務**：只停下表清單中原本在執行的服務，結束時重新啟動。不在清單上的服務一律不碰。
+
+   | 服務 | 用途 |
+   |---|---|
+   | WSearch | Windows 搜尋索引 |
+   | SysMain | 預先載入常用程式 |
+   | DiagTrack、dmwappushservice、WerSvc | 遙測與錯誤報告 |
+   | wuauserv、BITS、DoSvc | Windows Update 與下載 |
+   | Spooler | 列印 |
+   | MapsBroker | 離線地圖 |
+   | edgeupdate、edgeupdatem、gupdate、gupdatem | Edge / Chrome 自動更新 |
+   | DSAService、DSAUpdateService | Intel 驅動程式與支援助理 |
+   | LenovoVantageService、ImControllerService | Lenovo Vantage |
+
+   音效、網路、防毒、顯示卡驅動、輸入法、Xbox 服務、反作弊（HoYoProtect、EasyAntiCheat 等）都不會被停止。清單可以在設定檔的 `BerserkServices` 修改。
+
+2. **記憶體守護**：遊戲中每 30 秒檢查一次，可用記憶體低於 1 GB（`BerserkLowMemoryMB`）時自動清除系統待命記憶體，兩次清理至少間隔 2 分鐘。清理紀錄寫在記錄檔。
+
+狂暴模式需要以系統管理員身分執行（建議勾選「開機時以系統管理員自動啟動」）。沒有權限時會詢問是否重新啟動。
+
+萬一 GameBooster 當掉，下次啟動時按快捷鍵結束遊戲模式就會把服務重新啟動；直接重新開機，服務也會自動恢復。
+
 ## 效能加速（v1.1 新增）
 
 進入遊戲模式時，除了關閉程式，還會一併做以下調整；按快捷鍵結束遊戲模式（或從選單選「離開」）時會自動還原。每一項都可以在設定的「效能加速」區塊個別關閉。
@@ -106,6 +134,8 @@ Xbox Game Bar 和 Windows 小工具（例如 Spotify Widget）被關閉後，Win
 | `BoostGamePriority` | true | 提高遊戲優先順序 |
 | `LowerBackgroundPriority` | true | 降低背景程式優先順序 |
 | `PauseBackgroundDownloads` | true | 暫停 Windows Update（需系統管理員） |
+| `BerserkServices` | 見「狂暴模式」 | 狂暴模式要暫停的服務名稱 |
+| `BerserkLowMemoryMB` | 1024 | 狂暴模式記憶體守護的觸發門檻（MB） |
 
 ## 從原始碼建置
 

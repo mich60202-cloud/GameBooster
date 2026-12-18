@@ -63,7 +63,10 @@ public sealed class GameModeController
     public GameModePlan Plan() =>
         new(new KillPolicy(_config(), _selfPid).Classify(_source.Snapshot()));
 
-    public async Task<GameModeResult> EnterAsync(GameModePlan plan, CancellationToken ct = default)
+    /// <summary>True while the current session was entered in berserk mode.</summary>
+    public bool IsBerserk { get; private set; }
+
+    public async Task<GameModeResult> EnterAsync(GameModePlan plan, CancellationToken ct = default, bool berserk = false)
     {
         var config = _config();
         var report = await _terminator
@@ -77,13 +80,14 @@ public sealed class GameModeController
             return new(report, null, Array.Empty<TweakResult>());
 
         IsActive = true;
+        IsBerserk = berserk;
         TrimReport? trim = null;
         if (config.TrimMemory || config.PurgeStandbyList)
         {
             var candidates = config.TrimMemory ? MemoryTrimmer.SelectTrimCandidates(plan.Classified) : Array.Empty<ProcessInfo>();
             trim = _trim(candidates, config.PurgeStandbyList);
         }
-        var tweaks = _tuner?.Apply(new TweakContext(config, plan.Classified)) ?? Array.Empty<TweakResult>();
+        var tweaks = _tuner?.Apply(new TweakContext(config, plan.Classified, berserk)) ?? Array.Empty<TweakResult>();
         return new(report, trim, tweaks);
     }
 
@@ -95,6 +99,7 @@ public sealed class GameModeController
     public ExitResult Exit(IReadOnlyCollection<RestoreEntry>? selected = null)
     {
         IsActive = false;
+        IsBerserk = false;
         var reverted = _tuner?.Revert() ?? Array.Empty<TweakResult>();
         if (_config().RestoreOnExit) return new(_journal.RelaunchAll(_launcher, selected), reverted);
         _journal.Clear();

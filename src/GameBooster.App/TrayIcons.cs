@@ -9,6 +9,7 @@ internal static class TrayIcons
     public static readonly Icon Idle = Make(Color.FromArgb(110, 110, 120));
     public static readonly Icon Countdown = Make(Color.FromArgb(230, 140, 20));
     public static readonly Icon Active = Make(Color.FromArgb(30, 170, 80));
+    public static readonly Icon Berserk = Make(Color.FromArgb(210, 30, 40));
 
     [DllImport("user32.dll")]
     private static extern bool DestroyIcon(IntPtr handle);
