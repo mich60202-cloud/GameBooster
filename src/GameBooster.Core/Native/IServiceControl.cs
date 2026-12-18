@@ -8,6 +8,10 @@ public interface IServiceControl
 {
     bool IsElevated { get; }
     bool IsRunning(string name);
+
+    /// <summary>True if another running service depends on this one (stopping it would stop those too).</summary>
+    bool HasRunningDependents(string name);
+
     bool Stop(string name);
     bool Start(string name);
 }
@@ -36,6 +40,19 @@ public sealed class WindowsServiceControl : IServiceControl
         catch (InvalidOperationException)
         {
             return false; // service does not exist
+        }
+    }
+
+    public bool HasRunningDependents(string name)
+    {
+        try
+        {
+            using var sc = new ServiceController(name);
+            return sc.DependentServices.Any(d => d.Status != ServiceControllerStatus.Stopped);
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
         }
     }
 

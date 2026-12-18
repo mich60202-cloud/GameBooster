@@ -12,6 +12,7 @@ public class ServicePauseTweakTests
         public HashSet<string> Running { get; } = new(StringComparer.OrdinalIgnoreCase);
         public List<string> Started { get; } = new();
         public bool IsRunning(string n) => Running.Contains(n);
+        public bool HasRunningDependents(string n) => false;
         public bool Stop(string n) => Running.Remove(n);
         public bool Start(string n) { Started.Add(n); return Running.Add(n) || true; }
     }

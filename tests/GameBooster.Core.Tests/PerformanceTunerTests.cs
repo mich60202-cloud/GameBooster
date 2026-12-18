@@ -35,6 +35,7 @@ public class PerformanceTunerTests : IDisposable
     {
         public bool IsElevated => false;
         public bool IsRunning(string n) => false;
+        public bool HasRunningDependents(string n) => false;
         public bool Stop(string n) => false;
         public bool Start(string n) => true;
     }
