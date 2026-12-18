@@ -89,7 +89,7 @@ public static class MemoryTrimmer
     private static extern int NtSetSystemInformation(int infoClass, ref int info, int length);
 
     [SupportedOSPlatform("windows")]
-    private static bool TryPurgeStandbyList(out string? message)
+    internal static bool TryPurgeStandbyList(out string? message)
     {
         if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, out var token))
         {
