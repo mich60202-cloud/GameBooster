@@ -60,13 +60,16 @@ internal sealed class TrayApp : ApplicationContext
         };
         _exitItem = new ToolStripMenuItem("結束遊戲模式", null, (_, _) => _ = ExitGameModeAsync());
         _adminItem = new ToolStripMenuItem("以系統管理員身分重新啟動", null, (_, _) => RestartAsAdmin()) { Visible = !IsElevated() };
+        var taskExe = StartupTask.GetTaskExe();
         _autostartItem = new ToolStripMenuItem("開機時以系統管理員自動啟動", null, (_, _) => ToggleAutostart())
         {
-            Checked = StartupTask.IsEnabledForThisExe(),
+            Checked = StartupTask.PointsHere(taskExe),
         };
         var menu = new ContextMenuStrip();
         menu.Items.AddRange(new ToolStripItem[]
         {
+            new ToolStripMenuItem($"GameBooster v{Instances.Version}") { Enabled = false },
+            new ToolStripSeparator(),
             _enterItem, _berserkItem, _exitItem, new ToolStripSeparator(),
             new ToolStripMenuItem("設定...", null, (_, _) => ShowSettings()),
             new ToolStripMenuItem("開啟記錄檔", null, (_, _) => OpenFile(_log.FilePath)),
@@ -84,7 +87,10 @@ internal sealed class TrayApp : ApplicationContext
         RegisterHotkey();
         UpdateUi();
 
-        if (_config.GameExes.Count == 0)
+        if (taskExe is not null && !StartupTask.PointsHere(taskExe))
+            Balloon("開機自動啟動指向舊位置",
+                $"目前開機會啟動：{taskExe}\n要改成這個版本，請在右鍵選單重新勾選「開機時以系統管理員自動啟動」。", ToolTipIcon.Warning);
+        else if (_config.GameExes.Count == 0)
             Balloon("尚未設定遊戲", "請在「設定」中加入遊戲的執行檔，避免遊戲本身被關閉。", ToolTipIcon.Warning);
         else if (_state == State.Active)
             Balloon("上次的遊戲模式尚未結束", $"按 {_config.Hotkey} 可結束，並還原電源與優先順序設定、重新開啟先前關閉的程式。");

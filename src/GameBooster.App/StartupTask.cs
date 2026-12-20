@@ -21,16 +21,30 @@ internal static class StartupTask
         return new WindowsPrincipal(id).IsInRole(WindowsBuiltInRole.Administrator);
     }
 
-    /// <summary>True if the task exists and points at this exe.</summary>
-    public static bool IsEnabledForThisExe()
+    /// <summary>The exe the logon task starts, or null if there is no task.</summary>
+    public static string? GetTaskExe()
     {
         var (code, output) = Run("/Query /TN " + TaskName + " /XML", elevate: false);
-        if (code != 0) return false;
+        if (code != 0) return null;
         var m = Regex.Match(output, "<Command>(.*?)</Command>", RegexOptions.Singleline);
-        if (!m.Success) return false;
-        var command = SecurityElementUnescape(m.Groups[1].Value).Trim().Trim('"');
-        return string.Equals(Path.GetFullPath(command), Path.GetFullPath(Environment.ProcessPath!),
-            StringComparison.OrdinalIgnoreCase);
+        return m.Success ? SecurityElementUnescape(m.Groups[1].Value).Trim().Trim('"') : null;
+    }
+
+    /// <summary>True if the task exists and points at this exe.</summary>
+    public static bool IsEnabledForThisExe() => PointsHere(GetTaskExe());
+
+    public static bool PointsHere(string? taskExe)
+    {
+        if (string.IsNullOrEmpty(taskExe)) return false;
+        try
+        {
+            return string.Equals(Path.GetFullPath(taskExe), Path.GetFullPath(Environment.ProcessPath!),
+                StringComparison.OrdinalIgnoreCase);
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
     }
 
     public static bool Enable()

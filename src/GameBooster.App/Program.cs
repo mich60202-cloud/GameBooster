@@ -3,45 +3,48 @@ namespace GameBooster.App;
 internal static class Program
 {
     [STAThread]
-    private static void Main()
+    private static void Main(string[] args)
     {
+        ApplicationConfiguration.Initialize();
         using var mutex = new Mutex(false, @"Local\GameBooster.SingleInstance");
+        var replace = args.Contains("--replace", StringComparer.OrdinalIgnoreCase);
 
         // Hand off to the "run as administrator at logon" task so we get admin rights without a UAC prompt.
-        if (!StartupTask.IsElevated() && StartupTask.IsEnabledForThisExe())
+        if (!replace && !StartupTask.IsElevated() && StartupTask.IsEnabledForThisExe())
         {
-            bool free;
-            try
+            if (!TryAcquire(mutex, TimeSpan.Zero))
             {
-                free = mutex.WaitOne(0);
+                // Same exe already running (normally the elevated one): nothing to do.
+                if (!Instances.OthersFromDifferentExe().Any()) return;
+                if (!Instances.TakeOver(ask: true)) return;
             }
-            catch (AbandonedMutexException)
+            else
             {
-                free = true;
+                mutex.ReleaseMutex();
+                if (StartupTask.RunNow()) return;
             }
-            if (!free) return; // an instance is already running (likely the elevated one)
-            mutex.ReleaseMutex();
-            if (StartupTask.RunNow()) return;
         }
-        bool owned;
+
+        // Wait briefly so a "restart as administrator" hand-off can succeed.
+        if (!TryAcquire(mutex, TimeSpan.FromSeconds(5)))
+        {
+            if (!Instances.TakeOver(ask: !replace) || !TryAcquire(mutex, TimeSpan.FromSeconds(5)))
+                return;
+        }
+
+        using var app = new TrayApp(mutex);
+        Application.Run(app);
+    }
+
+    private static bool TryAcquire(Mutex mutex, TimeSpan timeout)
+    {
         try
         {
-            // Wait briefly so a "restart as administrator" hand-off can succeed.
-            owned = mutex.WaitOne(TimeSpan.FromSeconds(5));
+            return mutex.WaitOne(timeout);
         }
         catch (AbandonedMutexException)
         {
-            owned = true;
+            return true; // previous owner exited or was killed
         }
-        if (!owned)
-        {
-            MessageBox.Show("GameBooster 已經在執行中（請看右下角系統匣）。", "GameBooster",
-                MessageBoxButtons.OK, MessageBoxIcon.Information);
-            return;
-        }
-
-        ApplicationConfiguration.Initialize();
-        using var app = new TrayApp(mutex);
-        Application.Run(app);
     }
 }
